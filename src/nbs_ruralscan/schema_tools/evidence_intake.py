@@ -27,6 +27,7 @@ from nbs_ruralscan.schema_tools.check_numbers import (
     _floats,
     _nums,
     _rel_nums,
+    derivation_problems,
     observed_range_mismatches,
 )
 from nbs_ruralscan.schema_tools.check_scope import m2b_policy
@@ -438,6 +439,13 @@ def gate(
             # (buffer width, exceedance probability, project geometry) written into
             # `outcome_raw`, where a mis-stitched value would hide just as well. Descriptors
             # belong in `context.note`, which is not a claim surface (catalogue #22).
+            # method decision t3t6_hazard_year_increment: a recorded hazard-year minus
+            # normal-year calculation must reproduce, carry the hazard tag and a normal-year
+            # reference; only then are its derived magnitudes exempt below
+            errs += [
+                f"{eid}: derivation {p}"
+                for p in derivation_problems(rel, u.get("context"))
+            ]
             rn = _rel_nums(json.dumps(rel, ensure_ascii=False))
             # compare as FLOATS, like check_numbers.check: otherwise an integral float
             # magnitude (41.0) never matches a quote that prints "41"

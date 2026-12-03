@@ -150,6 +150,7 @@ _PROVENANCE = re.compile(
     r"|on the [−-]3…\+3 scale"
     r"|\b\d{4}-\d{2}-\d{2}\b"
     r"|\b[eE][vV]_[A-Za-z0-9_]+"
+    r"|\bt3t6_hazard_year_increment\b"  # method decision id in a recorded derivation
 )
 
 
@@ -161,7 +162,7 @@ def _rel_nums(rel: str) -> set[str]:
     """All numeric tokens appearing in a relationship dict (keys are ignored); adapter
     provenance, ISO dates and evidence-id references are not numbers (``_PROVENANCE``)."""
     try:
-        data = json.loads(rel)
+        data = provenance_surface(json.loads(rel))
     except (json.JSONDecodeError, TypeError):
         return _nums_one(_strip_provenance(rel))
     # " ; " not " ": adjacent values (observed_min 251, observed_max 500) must never fuse
@@ -181,6 +182,100 @@ def _walk(obj):
             yield from _walk(v)
     else:
         yield obj
+
+
+#: RuralScan/method decision ``t3t6_hazard_year_increment`` (2026-11-25): when a source
+#: reports the same practice and outcome in a hazard year and in normal years, the hazard
+#: benefit is the hazard-year effect minus the normal-year effect, in the same metric. That
+#: difference is the one magnitude allowed to be absent from the quote, and only when the
+#: relationship records both source figures (which must be in the quote) and the stored
+#: value reproduces exactly. Ranges difference conservatively: low = hazard low - normal
+#: high, high = hazard high - normal low.
+HAZARD_INCREMENT_RULE = "t3t6_hazard_year_increment"
+_DERIVED_FIELDS = ("magnitude", "magnitude_low", "magnitude_high")
+
+
+def _derivation_side(side) -> tuple[Decimal, Decimal, bool] | None:
+    """``{"value": v}`` or ``{"low": a, "high": b}`` as exact decimals, else None."""
+    if not isinstance(side, dict):
+        return None
+    if set(side) == {"value"}:
+        raw = (side["value"], side["value"])
+    elif set(side) == {"low", "high"}:
+        raw = (side["low"], side["high"])
+    else:
+        return None
+    if any(type(x) not in (int, float) for x in raw):
+        return None
+    low, high = (Decimal(str(x)) for x in raw)
+    if not (low.is_finite() and high.is_finite()) or low > high:
+        return None
+    return low, high, set(side) == {"value"}
+
+
+def derivation_arithmetic(relationship: dict) -> list[str]:
+    """Problems with a recorded hazard-year increment; [] when absent or reproducible."""
+    if not isinstance(relationship, dict) or "derivation" not in relationship:
+        return []
+    d = relationship["derivation"]
+    if not isinstance(d, dict) or set(d) != {"rule", "hazard", "normal"}:
+        return ["derivation must hold exactly rule, hazard and normal"]
+    if d["rule"] != HAZARD_INCREMENT_RULE:
+        return [f"derivation rule must be {HAZARD_INCREMENT_RULE!r}"]
+    hazard, normal = _derivation_side(d["hazard"]), _derivation_side(d["normal"])
+    if hazard is None or normal is None:
+        return [
+            "derivation hazard and normal must each be {value} or {low, high} "
+            "with finite numbers and low <= high"
+        ]
+    if relationship.get("metric") not in {"pct_change", "absolute"}:
+        return ["derivation needs metric pct_change or absolute"]
+    if hazard[2] and normal[2]:
+        expected = {"magnitude": hazard[0] - normal[0]}
+    else:
+        expected = {
+            "magnitude_low": hazard[0] - normal[1],
+            "magnitude_high": hazard[1] - normal[0],
+        }
+    stored = {k: relationship[k] for k in _DERIVED_FIELDS if k in relationship}
+    if set(stored) != set(expected):
+        return [f"derived magnitude fields must be exactly {sorted(expected)}"]
+    problems = []
+    for key, value in expected.items():
+        if type(stored[key]) not in (int, float) or Decimal(str(stored[key])) != value:
+            problems.append(
+                f"{key}={stored[key]} does not reproduce hazard {d['hazard']} "
+                f"minus normal {d['normal']} = {value}"
+            )
+    return problems
+
+
+def derivation_problems(relationship: dict, context: dict | None) -> list[str]:
+    """Arithmetic plus the context the decision requires (hazard tag, normal year)."""
+    if not isinstance(relationship, dict) or "derivation" not in relationship:
+        return []
+    problems = derivation_arithmetic(relationship)
+    ctx = context if isinstance(context, dict) else {}
+    if ctx.get("normal_year_reference") != "present":
+        problems.append("derivation needs context.normal_year_reference = 'present'")
+    if not str(ctx.get("hazard_type") or "").strip():
+        problems.append("derivation needs context.hazard_type")
+    return problems
+
+
+def provenance_surface(relationship):
+    """The relationship whose numbers must appear in the quote.
+
+    A reproducible hazard-year derivation exempts only its derived magnitude fields;
+    the recorded hazard and normal figures stay on the surface, so they must be quoted.
+    """
+    if (
+        isinstance(relationship, dict)
+        and "derivation" in relationship
+        and not derivation_arithmetic(relationship)
+    ):
+        return {k: v for k, v in relationship.items() if k not in _DERIVED_FIELDS}
+    return relationship
 
 
 def observed_range_mismatches(relationship: dict) -> list[dict]:
@@ -309,9 +404,10 @@ def check(schema_root: str | Path) -> list[dict]:
             )
             try:
                 summary = observed_range_mismatches(json.loads(rel))
+                derivation = derivation_arithmetic(json.loads(rel))
             except (json.JSONDecodeError, TypeError):
-                summary = []
-            if missing or summary:
+                summary, derivation = [], []
+            if missing or summary or derivation:
                 flagged.append(
                     {
                         "evidence_id": r["evidence_id"],
@@ -319,6 +415,7 @@ def check(schema_root: str | Path) -> list[dict]:
                         "variable": r["variable"],
                         "missing_numbers": missing,
                         **({"observed_range_mismatches": summary} if summary else {}),
+                        **({"derivation_problems": derivation} if derivation else {}),
                     }
                 )
     return flagged
@@ -348,6 +445,8 @@ def main() -> int:
     )
     for x in flagged:
         print(f"  [{x['evidence_id']}] {x['variable']}: missing {x['missing_numbers']}")
+        for problem in x.get("derivation_problems", []):
+            print(f"    derivation: {problem}")
         for issue in x.get("observed_range_mismatches", []):
             detail = issue.get("problem") or (
                 f"literal class envelope={issue['class_envelope']}"
