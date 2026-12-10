@@ -1,7 +1,17 @@
 # NbS Rural Scan
 
-Finding reviews and extraction proposals for T4, T3 and T6 now go to RuralScan/evidence. This repository preserves historical records and source links. [Open the review queue](https://ruralscan.github.io/method/#review-queue) · [Submit an extraction or CSV](https://github.com/RuralScan/evidence/tree/main/workflows/submissions)
-
+> **This repository is retired and read-only.** The work continues in the
+> [RuralScan](https://github.com/RuralScan) organisation.
+>
+> | Looking for | Go to |
+> |---|---|
+> | The methodology, the evidence dashboard and the review queue | [ruralscan.github.io/method](https://ruralscan.github.io/method/) · source in [RuralScan/method](https://github.com/RuralScan/method) |
+> | Evidence records, finding reviews and extraction proposals | [RuralScan/evidence](https://github.com/RuralScan/evidence) · [submit an extraction or CSV](https://github.com/RuralScan/evidence/tree/main/workflows/submissions) |
+> | The analysis code and notebooks | [RuralScan/runtime](https://github.com/RuralScan/runtime) |
+>
+> Everything below is kept as a historical record of the project up to December 2026.
+> Its setup steps, status notes and links describe the repository as it was and are no
+> longer maintained. Please open new issues and pull requests in the repositories above.
 
 Methodology and demonstrator for spatial prioritisation of Nature-based
 Solutions in rural, agricultural, and forestry landscapes. Funded by the World
